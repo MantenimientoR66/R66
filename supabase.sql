@@ -1464,3 +1464,82 @@ select v.fecha::date, u.id, v.actividad, v.titulo, v.cantidad
   ) as v(fecha, usuario, actividad, titulo, cantidad)
   join public.usuarios u on u.usuario = v.usuario
 on conflict (fecha, trabajador_id, actividad) do nothing;
+
+-- ============================================================
+-- Control de cloro residual (menú "Control de cloro")
+-- Lo ven el administrador y los usuarios con rol lector.
+-- El lector registra la medición del día (solo hoy); el administrador puede cargar, corregir o borrar cualquier día.
+-- Un registro por día.
+-- ============================================================
+create table if not exists public.cloro_registros (
+  fecha date primary key,
+  hora time,
+  responsable text,
+  cloro numeric(5,2) check (cloro is null or (cloro >= 0 and cloro <= 10)),
+  apariencia text,
+  observaciones text,
+  cargado_por uuid references public.usuarios(id) on delete set null,
+  cargado timestamptz not null default now(),
+  actualizado timestamptz
+);
+alter table public.cloro_registros enable row level security;
+
+create or replace function public.ot_cloro_usuario(p_token text) returns public.usuarios
+language plpgsql security definer set search_path = public, extensions as $$
+declare u public.usuarios;
+begin
+  u := public.ot_quien(p_token);
+  if u.rol not in ('admin','lector') then raise exception 'No tienes acceso al control de cloro.'; end if;
+  return u;
+end $$;
+
+create or replace function public.ot_cloro_listar(p_token text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare u public.usuarios; r jsonb;
+begin
+  u := public.ot_cloro_usuario(p_token);
+  select coalesce(jsonb_agg(jsonb_build_object('fecha', c.fecha, 'hora', to_char(c.hora, 'HH24:MI'), 'responsable', c.responsable,
+      'cloro', c.cloro, 'apariencia', c.apariencia, 'observaciones', c.observaciones,
+      'cargado', c.cargado, 'actualizado', c.actualizado, 'cargado_por', cu.nombre) order by c.fecha), '[]'::jsonb)
+    into r from public.cloro_registros c left join public.usuarios cu on cu.id = c.cargado_por;
+  return jsonb_build_object('rol', u.rol, 'nombre', u.nombre, 'hoy', (now() at time zone 'America/Santiago')::date, 'registros', r);
+end $$;
+
+create or replace function public.ot_cloro_guardar(p_token text, p_fecha date, p_hora text, p_cloro numeric,
+  p_apariencia text, p_observaciones text, p_responsable text default null) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare u public.usuarios; hoy date := (now() at time zone 'America/Santiago')::date; hr time; resp text;
+begin
+  u := public.ot_cloro_usuario(p_token);
+  if p_fecha is null then raise exception 'Elige la fecha de la medición.'; end if;
+  if p_fecha > hoy then raise exception 'La fecha no puede ser futura.'; end if;
+  if u.rol = 'lector' and p_fecha <> hoy then
+    raise exception 'Solo puedes registrar la medición de hoy. Para otro día, pide al administrador que la cargue.';
+  end if;
+  if nullif(trim(coalesce(p_hora,'')), '') is not null then
+    if trim(p_hora) !~ '^([01]?[0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Escribe la hora en formato 24 horas, por ejemplo 09:30.'; end if;
+    hr := trim(p_hora)::time;
+  end if;
+  if p_cloro is not null and (p_cloro < 0 or p_cloro > 10) then raise exception 'El nivel de cloro debe estar entre 0 y 10 ppm.'; end if;
+  if u.rol = 'lector' then
+    if hr is null then raise exception 'Escribe la hora de la medición.'; end if;
+    if p_cloro is null then raise exception 'Escribe el nivel de cloro libre.'; end if;
+    if length(trim(coalesce(p_apariencia,''))) = 0 then raise exception 'Indica la apariencia del agua.'; end if;
+    resp := u.nombre;
+  else
+    resp := coalesce(nullif(trim(coalesce(p_responsable,'')), ''), (select responsable from public.cloro_registros where fecha = p_fecha), u.nombre);
+  end if;
+  insert into public.cloro_registros(fecha, hora, responsable, cloro, apariencia, observaciones, cargado_por)
+    values (p_fecha, hr, left(resp, 120), p_cloro, left(nullif(trim(coalesce(p_apariencia,'')), ''), 60),
+            left(nullif(trim(coalesce(p_observaciones,'')), ''), 300), u.id)
+    on conflict (fecha) do update set hora = excluded.hora, responsable = excluded.responsable, cloro = excluded.cloro,
+      apariencia = excluded.apariencia, observaciones = excluded.observaciones, cargado_por = excluded.cargado_por, actualizado = now();
+end $$;
+
+create or replace function public.ot_cloro_eliminar(p_token text, p_fecha date) returns void
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public.ot_admin(p_token);
+  delete from public.cloro_registros where fecha = p_fecha;
+  if not found then raise exception 'Ese registro ya no existe.'; end if;
+end $$;
