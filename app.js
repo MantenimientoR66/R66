@@ -121,8 +121,8 @@ function entrar(sesion){
   abrirApp();
 }
 function abrirApp(){
-  S.admin = S.yo.rol === "admin"; S.control = S.yo.rol === "control"; S.temporal = "";
-  $("rol").textContent = S.yo.nombre + (S.admin ? " · Administrador" : S.control ? " · Centro de control" : " · Técnico");
+  S.admin = S.yo.rol === "admin"; S.control = S.yo.rol === "control"; S.lector = S.yo.rol === "lector"; S.temporal = "";
+  $("rol").textContent = S.yo.nombre + (S.admin ? " · Administrador" : S.control ? " · Centro de control" : S.lector ? " · Consulta de flujómetros" : " · Técnico");
   $("nueva").hidden = !S.admin; $("equipo").hidden = !S.admin; $("plan").hidden = !S.admin;
   $("incidencia").hidden = !S.control; $("feriados").hidden = !S.admin; $("reportes").hidden = !S.admin;
   $("nav").hidden = !S.admin; $("flujo").hidden = true;
@@ -131,6 +131,11 @@ function abrirApp(){
   S.horas = null; S.hePeriodo = ""; prepararHoras();
   for (const id of ["buscador","filtros","lista","cuenta"]) $(id).hidden = false;
   if (S.admin) mostrarVista(S.vista || "ordenes");
+  if (S.lector){
+    // Usuario de solo consulta: ve el reporte de flujómetros y su contraseña; no edita nada.
+    for (const id of ["cola","buscador","filtros","nueva","lista","hallazgo","horas","alerta-inc"]) $(id).hidden = true;
+    $("flujo").hidden = false; $("cuenta").hidden = false; $("fm-caja").hidden = true;
+  } else $("fm-caja").hidden = false;
   aviso("");
   vista("v-app"); render(); cargar();
   S.reloj = setInterval(cargar, 30000);
@@ -319,6 +324,7 @@ setInterval(() => {            // el paso del tiempo cambia las alertas aunque n
 
 /* ---------- render ---------- */
 function render(){
+  if (S.lector) return;   // el lector no tiene lista de órdenes
   if (eligiendoFoto()){ S.renderPendiente = true; return; }
   const act = document.activeElement, actId = act && act.id;
   let sel = null;
@@ -1487,8 +1493,8 @@ function filasFlujo(del){
 }
 const CAB_FLUJO = ["Día", "Técnico", "Lectura del medidor (m³)", "Consumo: lectura menos la anterior (m³)", "Informada o cargada el"];
 function renderFlujo(){
-  if (!S.admin) return;
-  renderFlujoManual();
+  if (!S.admin && !S.lector) return;
+  if (S.admin) renderFlujoManual();
   const caja = $("fl-cuerpo"); caja.replaceChildren();
   const {periodos, error} = periodosFlujo();
   if (error){ caja.append(h("p", {class:"mensaje"}, error)); return; }
