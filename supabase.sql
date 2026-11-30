@@ -52,7 +52,7 @@ alter table public.usuarios add column if not exists turno_orden int; -- posici�
 alter table public.usuarios add column if not exists sin_horario boolean not null default false; -- centro de control que puede crear incidencias a cualquier hora (pruebas)
 -- Roles: admin, trabajador (técnico de terreno) y control (centro de control).
 alter table public.usuarios drop constraint if exists usuarios_rol_check;
-alter table public.usuarios add constraint usuarios_rol_check check (rol in ('admin','trabajador','control'));
+alter table public.usuarios add constraint usuarios_rol_check check (rol in ('admin','trabajador','control','lector'));
 alter table public.ordenes add column if not exists tipo text not null default 'ot'; -- 'ot' o 'incidencia'
 alter table public.ordenes add column if not exists creada_por uuid references public.usuarios(id);
 alter table public.ordenes add column if not exists actividad text; -- código de actividad que asigna el administrador
@@ -412,7 +412,7 @@ language plpgsql security definer set search_path = public, extensions as $$
 declare v text;
 begin
   perform public.ot_admin(p_token);
-  if p_rol not in ('trabajador','control') then raise exception 'El rol debe ser técnico o centro de control.'; end if;
+  if p_rol not in ('trabajador','control','lector') then raise exception 'El rol debe ser técnico, centro de control o lector.'; end if;
   v := public.ot_validar(p_usuario, p_nombre, p_clave);
   if exists (select 1 from public.usuarios where usuario = v) then
     raise exception 'El usuario "%" ya existe. Elige otro.', v;
@@ -427,7 +427,7 @@ begin
   perform public.ot_admin(p_token);
   if length(coalesce(p_clave,'')) < 8 then raise exception 'La contraseña debe tener al menos 8 caracteres.'; end if;
   update public.usuarios set clave = crypt(p_clave, gen_salt('bf')), fallos = 0, bloqueado_hasta = null, debe_cambiar = true
-    where id = p_id and rol in ('trabajador','control');
+    where id = p_id and rol in ('trabajador','control','lector');
   if not found then raise exception 'No se encontró al usuario.'; end if;
   delete from public.sesiones where usuario_id = p_id;
 end $$;
@@ -436,7 +436,7 @@ create or replace function public.ot_activar_trabajador(p_token text, p_id uuid,
 language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform public.ot_admin(p_token);
-  update public.usuarios set activo = p_activo where id = p_id and rol in ('trabajador','control');
+  update public.usuarios set activo = p_activo where id = p_id and rol in ('trabajador','control','lector');
   if not found then raise exception 'No se encontró al usuario.'; end if;
   if not p_activo then delete from public.sesiones where usuario_id = p_id; end if;
 end $$;
@@ -539,7 +539,7 @@ declare t text := regexp_replace(coalesce(p_telefono,''), '[^0-9+]', '', 'g');
 begin
   perform public.ot_admin(p_token);
   if length(trim(coalesce(p_telefono,''))) > 0 and t !~ '^\+?[0-9]{8,15}$' then raise exception 'Escribe el teléfono con código de país, por ejemplo +56912345678.'; end if;
-  update public.usuarios set telefono = nullif(t, '') where id = p_id and rol in ('trabajador','control');
+  update public.usuarios set telefono = nullif(t, '') where id = p_id and rol in ('trabajador','control','lector');
   if not found then raise exception 'No se encontró al usuario.'; end if;
 end $$;
 
@@ -908,7 +908,7 @@ begin
     into ords
     from public.ordenes o join public.usuarios t on t.id = o.trabajador_id
     left join public.usuarios c on c.id = o.creada_por
-   where u.rol = 'admin' or (u.rol = 'control' and o.tipo = 'incidencia') or o.trabajador_id = u.id;
+   where u.rol = 'admin' or (u.rol = 'control' and o.tipo = 'incidencia') or (u.rol = 'lector' and o.actividad = 'Flujómetro') or o.trabajador_id = u.id;
   if u.rol = 'admin' then
     select coalesce(jsonb_agg(jsonb_build_object('id', id, 'usuario', usuario, 'nombre', nombre, 'activo', activo,
       'rol', rol, 'de_turno', id = actual, 'en_turnos', turno_orden is not null, 'telefono', telefono, 'sin_horario', sin_horario, 'sin_clave', clave is null, 'debe_cambiar', debe_cambiar)
@@ -931,6 +931,11 @@ begin
     select coalesce(jsonb_agg(jsonb_build_object('fecha', fm.fecha, 'medidor', fm.medidor, 'm3', fm.m3, 'cargada', fm.cargada, 'cargada_por', cu.nombre)
       order by fm.medidor, fm.fecha), '[]'::jsonb) into fman
       from public.flujo_manual fm left join public.usuarios cu on cu.id = fm.cargada_por;
+  elsif u.rol = 'lector' then
+    -- Usuario de solo consulta de flujómetros: ve las lecturas cargadas a mano, sin poder editarlas.
+    select coalesce(jsonb_agg(jsonb_build_object('fecha', fm.fecha, 'medidor', fm.medidor, 'm3', fm.m3, 'cargada', fm.cargada, 'cargada_por', cu.nombre)
+      order by fm.medidor, fm.fecha), '[]'::jsonb) into fman
+      from public.flujo_manual fm left join public.usuarios cu on cu.id = fm.cargada_por;
   elsif u.rol = 'control' then
     select coalesce(jsonb_agg(jsonb_build_object('id', id, 'nombre', nombre, 'activo', true, 'rol', rol, 'de_turno', id = actual, 'telefono', telefono)
       order by nombre), '[]'::jsonb) into trabs from public.usuarios
@@ -948,7 +953,7 @@ declare u public.usuarios; f text;
 begin
   u := public.ot_quien(p_token);
   select case p_n when 2 then foto2 when 3 then foto3 when 4 then foto4 when 5 then foto5 else foto end into f from public.ordenes
-   where id = p_ot and (u.rol = 'admin' or trabajador_id = u.id or (u.rol = 'control' and tipo = 'incidencia'));
+   where id = p_ot and (u.rol = 'admin' or trabajador_id = u.id or (u.rol = 'control' and tipo = 'incidencia') or (u.rol = 'lector' and actividad = 'Flujómetro'));
   return f;
 end $$;
 
