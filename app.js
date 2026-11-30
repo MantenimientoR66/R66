@@ -127,6 +127,7 @@ function abrirApp(){
   $("incidencia").hidden = !S.control; $("feriados").hidden = !S.admin; $("reportes").hidden = !S.admin;
   $("nav").hidden = !(S.admin || S.lector); $("flujo").hidden = true;
   window.__otLector = !!S.lector;
+  try { document.dispatchEvent(new CustomEvent("ot:rol", {detail:S.yo.rol})); } catch(e){}   // módulos aparte (empalmes)
   // El lector solo ve Control de cloro y Flujómetro en el menú.
   for (const b of $("nav").querySelectorAll("button")) b.hidden = !!S.lector && !["cloro","flujo"].includes(b.dataset.v);
   $("hallazgo").hidden = S.admin || S.control;

@@ -1543,3 +1543,91 @@ begin
   delete from public.cloro_registros where fecha = p_fecha;
   if not found then raise exception 'Ese registro ya no existe.'; end if;
 end $$;
+
+-- ============================================================
+-- Empalmes eléctricos CGE y Chilquinta (menú "Empalmes")
+-- Solo consulta: lo ven el administrador y los técnicos. Los datos se cargan por SQL.
+-- ============================================================
+create table if not exists public.empalmes (
+  id serial primary key,
+  orden integer not null,
+  compania text not null,
+  tarifa text,
+  ubicacion text not null,
+  km numeric,
+  potencia_kw numeric,
+  descripcion text,
+  tipo text,
+  medidor text,
+  cliente text,
+  estado text,
+  actualizado timestamptz not null default now()
+);
+alter table public.empalmes enable row level security;
+
+create or replace function public.ot_empalmes_listar(p_token text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare u public.usuarios; r jsonb;
+begin
+  u := public.ot_quien(p_token);
+  if u.rol not in ('admin','trabajador') then raise exception 'No tienes acceso a los empalmes.'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'compania', compania, 'tarifa', tarifa, 'ubicacion', ubicacion, 'km', km,
+      'potencia_kw', potencia_kw, 'descripcion', descripcion, 'tipo', tipo, 'medidor', medidor, 'cliente', cliente, 'estado', estado)
+      order by orden), '[]'::jsonb) into r from public.empalmes;
+  return jsonb_build_object('rol', u.rol, 'empalmes', r, 'actualizado', (select max(actualizado) from public.empalmes));
+end $$;
+-- Datos iniciales (planilla "Detalle Empalmes CGE y CHILQUINTA"). Solo se cargan si la tabla está vacía.
+do $e$ begin if not exists (select 1 from public.empalmes) then
+insert into public.empalmes(orden, compania, tarifa, ubicacion, km, potencia_kw, descripcion, tipo, medidor, cliente, estado) values
+(1,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 64+760',64.760,3.5,'CCTV','CCTV','240062619','6804739','Conectado'),
+(2,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 65+180',65.180,null,'Iluminación E2','Iluminación','240097870',null,'Conectado, pero no enrolado por CGE'),
+(3,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 66+250',66.250,4.79,'Iluminación E3A','Iluminación','240062547','6805664','Conectado'),
+(4,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 66+790',66.790,4.84,'Iluminación E3B','Iluminación','240062548',null,'Conectado, pero no enrolado por CGE'),
+(5,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 67+460',67.460,2.48,'Iluminación E3C','Iluminación','240062549','6778317','Conectado'),
+(6,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 68+090',68.090,9.8,'Iluminación E4','Iluminación','240062550','6778225','Conectado'),
+(7,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 68+900',68.900,5.1,'Iluminación E5','Iluminación','240062551',null,'Conectado'),
+(8,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 69+800',69.800,6.32,'Iluminación E6A','Iluminación','240062552','6807708','Conectado'),
+(9,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 70+480',70.480,6.2,'Iluminación E6','Iluminación','240062553','6778505','Conectado'),
+(10,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 71+560',71.560,3.5,'PMV 71+660','PMV','240059345','6780993','Conectado'),
+(11,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 71+220',71.220,5.6,'Iluminación E7','Iluminación','240062554',null,'Conectado, pero no enrolado por CGE'),
+(12,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 72+080',72.080,1.92,'Iluminación E8A','Iluminación','240062555','6785216','Conectado'),
+(13,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 76+050',76.050,0.15,'SOS','SOS','240062617','6777445','Conectado'),
+(14,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 76+760',76.760,3.66,'Iluminación E9','Iluminación','240062563','6779767','Conectado'),
+(15,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 76+700',76.700,1.82,'Iluminación E9A','Iluminación','240062556','6778188','Conectado'),
+(16,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 78+400',78.400,0.15,'SOS + PMV','SOS','240062621','6777552','Conectado'),
+(17,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 81+180',81.180,0.15,'SOS','SOS','240062564','6777765','Conectado'),
+(18,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 82+480',82.480,2.2,'Iluminación E10','Iluminación','240059341','6777863','Conectado'),
+(19,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 83+560',83.560,0.15,'SOS','SOS','240062614',null,'Conectado, pero no enrolado por CGE'),
+(20,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 84+140',84.140,1.24,'Iluminación E11','Iluminación','240062613','6781000','Conectado'),
+(21,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 85+240',85.240,3.55,'Iluminación E12','Iluminación','240059339','6781718','Conectado'),
+(22,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 86+100',86.100,0.15,'SOS','SOS','240077673','6779906','Conectado'),
+(23,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 87+480',87.480,0.98,'Iluminación E13','Iluminación','240059338','6776478','Conectado'),
+(24,'CGE','Tarifa AT-3','Ruta 66 Camino la Fruta DM 91.700',91.700,8,'Iluminación E14A-E14-E14B','Iluminación','21000331','6804660','Conectado'),
+(25,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 92+350',92.350,2.6,'Iluminación E1','Iluminación','240088578','6778300','Conectado'),
+(26,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 92+370',92.370,4.16,'Iluminación E2','Iluminación','240062546','6776466','Conectado'),
+(27,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 92+900',92.900,1.26,'Iluminación E3A','Iluminación','240062620',null,'Pendiente de conexión'),
+(28,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 92+940',92.940,4.3,'Iluminación E3 Enlace Las Arañas','Iluminación','240062545','6785217','Conectado'),
+(29,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 93+300',93.300,2.74,'Iluminación E4','Iluminación','240062557','6778306','Conectado'),
+(30,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 94+700',94.700,5.94,'Iluminación E5','Iluminación','240062558','6778354','Conectado'),
+(31,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 96+340',96.340,2.55,'Iluminación E7','Iluminación','240062559','6776653','Conectado'),
+(32,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 96+530',96.530,2.52,'Iluminación E6','Iluminación','240062631','6783382','Conectado'),
+(33,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 96+750',96.750,2.96,'Iluminación E8','Iluminación','240062560','6776712','Conectado'),
+(34,'CGE','Tarifa BT1','Variante Culenes PMV 31+100',31.100,2,'PMV 31+100','Los Culenes','240088577',null,'Conectado, pero no enrolado por CGE'),
+(35,'CGE','Tarifa BT1','Variante Culenes 30+730',30.730,2.82,'Iluminación E22','Los Culenes','240062542',null,'Conectado, pero no enrolado por CGE'),
+(36,'CGE','Tarifa BT1','G60 eje 42',null,2.12,'Iluminación E23','Iluminación','240062562','6778301','Conectado'),
+(37,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 98+100',98.100,6.12,'Iluminación E9','Iluminación','240062544','6777565','Conectado'),
+(38,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 99+101',99.101,1.23,'Iluminación E10','Iluminación','240062561','6778352','Conectado'),
+(39,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 100+630',100.630,4,'PMV','PMV','240062616','6784119','Conectado'),
+(40,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 101+250',101.250,4.58,'Iluminación E11','Iluminación','240062543','6777679','Conectado'),
+(41,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 101+920',101.920,3.8,'Iluminación E12','Iluminación','240062615','6786049','Conectado'),
+(42,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 102+800',102.800,3.12,'Iluminación E13','Iluminación','240062541','6777678','Conectado'),
+(43,'CGE','Tarifa BT1','Ruta 66 Camino la Fruta DM 106+530',106.530,0.15,'SOS','SOS','240062618','6779537','Conectado'),
+(44,'CGE','Tarifa AT-3','Ruta 66 Camino la Fruta DM 107.840',107.840,18,'E14 - Shelter B4','Shelter','21000330','6805272','Conectado'),
+(45,'Chilquinta','Tarifa AT-3','Ruta 66 Camino la Fruta DM 110.8400',110.840,2.49,'Iluminación E16','Iluminación','24001740','1115193','Conectado'),
+(46,'Chilquinta','Tarifa AT-3','Ruta 66 Camino la Fruta DM 112.680',112.680,12.15,'Iluminación E02-E03-E17-E16-E18-E04','Iluminación','21000329','1115203','Conectado'),
+(47,'Chilquinta','Tarifa AT-3','Ruta 66 Camino la Fruta DM 120.960',120.960,3.09,'Iluminación E19','Iluminación','24001733','1115197','Conectado'),
+(48,'Chilquinta','Tarifa AT-3','Ruta 66 Camino la Fruta DM 123.480',123.480,9.94,'Iluminación E20','Iluminación','23180378','1115199','Conectado'),
+(49,'Chilquinta','Tarifa AT-3','Ruta 66 Camino la Fruta DM 124.480',124.480,9.88,'Iluminación E21','Iluminación','23180379','1115200','Conectado'),
+(50,'CGE','Tarifa AT-4.3','Ruta 66 Camino la Fruta DM 101.600',101.600,197.45,'ASAE','ASAE','68670962','6772864','Conectado')
+;
+end if; end $e$;
