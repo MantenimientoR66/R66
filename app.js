@@ -125,7 +125,10 @@ function abrirApp(){
   $("rol").textContent = S.yo.nombre + (S.admin ? " · Administrador" : S.control ? " · Centro de control" : S.lector ? " · Consulta de flujómetros" : " · Técnico");
   $("nueva").hidden = !S.admin; $("equipo").hidden = !S.admin; $("plan").hidden = !S.admin;
   $("incidencia").hidden = !S.control; $("feriados").hidden = !S.admin; $("reportes").hidden = !S.admin;
-  $("nav").hidden = !S.admin; $("flujo").hidden = true;
+  $("nav").hidden = !(S.admin || S.lector); $("flujo").hidden = true;
+  window.__otLector = !!S.lector;
+  // El lector solo ve Control de cloro y Flujómetro en el menú.
+  for (const b of $("nav").querySelectorAll("button")) b.hidden = !!S.lector && !["cloro","flujo"].includes(b.dataset.v);
   $("hallazgo").hidden = S.admin || S.control;
   $("horas").hidden = S.control; $("he-trab-caja").hidden = !S.admin; $("he-excel").hidden = !S.admin;
   S.horas = null; S.hePeriodo = ""; prepararHoras();
@@ -134,7 +137,9 @@ function abrirApp(){
   if (S.lector){
     // Usuario de solo consulta: ve el reporte de flujómetros y su contraseña; no edita nada.
     for (const id of ["cola","buscador","filtros","nueva","lista","hallazgo","horas","alerta-inc"]) $(id).hidden = true;
-    $("flujo").hidden = false; $("cuenta").hidden = false; $("fm-caja").hidden = true;
+    $("cuenta").hidden = false; $("fm-caja").hidden = true;
+    const bc = $("nav").querySelector('button[data-v="cloro"]');
+    if (bc) bc.click(); else mostrarVista("flujo");
   } else $("fm-caja").hidden = false;
   aviso("");
   vista("v-app"); render(); cargar();
@@ -1759,6 +1764,7 @@ function mostrarVista(v){
   }
   for (const b of $("nav").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.v === S.vista));
   if (S.vista === "horas") cargarHoras();
+  if (S.lector){ $("cuenta").hidden = false; $("fm-caja").hidden = true; }
   $("tip").hidden = true;
 }
 for (const b of $("nav").querySelectorAll("button")) b.addEventListener("click", () => mostrarVista(b.dataset.v));
