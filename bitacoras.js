@@ -114,8 +114,32 @@ function llenarHoja(xml, tecnico, dia){
   return xml;
 }
 
+// Semanas de bitácora: de viernes a jueves.
+function sumarDias(iso, n){ const d = new Date(iso + "T12:00:00"); d.setDate(d.getDate() + n); return isoLocal(d); }
+function viernesDe(iso){ const d = new Date(iso + "T12:00:00"); return sumarDias(iso, -((d.getDay() + 2) % 7)); }
+function diasSemana(viernes, hoy){ const r = []; for (let i = 0; i < 7; i++){ const d = sumarDias(viernes, i); if (!hoy || d <= hoy) r.push(d); } return r; }
+// Todas las semanas desde la primera OT hasta hoy, la más reciente primero.
+function semanas(ordenes, hoy){
+  let primero = hoy;
+  for (const o of ordenes || []) for (const d of [o.fecha_limite, isoLocal(o.creada), isoLocal(o.enviado)]) if (d && d < primero) primero = d;
+  const r = [];
+  for (let v = viernesDe(hoy); v >= viernesDe(primero); v = sumarDias(v, -7)) r.push(v);
+  return r;
+}
+// Bitácoras de varios días: una por técnico y por día con trabajos.
+function bitacorasDe(ordenes, dias, criterio, quien){
+  const r = []; let sinFila = 0;
+  for (const dia of dias){
+    const g = agrupar(ordenes, dia, criterio, quien);
+    sinFila += g.sinFila;
+    for (const t of g.tecnicos) r.push({dia, tecnico:t});
+  }
+  return {lista:r, sinFila};
+}
+function nombreSemana(viernes){ return "Semana_" + viernes + "_al_" + sumarDias(viernes, 6); }
+
 if (typeof document === "undefined"){          // para las pruebas fuera del navegador
-  module.exports = {filaDe, agrupar, ponerCelda, llenarHoja, isoLocal};
+  module.exports = {filaDe, agrupar, ponerCelda, llenarHoja, isoLocal, viernesDe, diasSemana, semanas, bitacorasDe};
   return;
 }
 
@@ -194,9 +218,40 @@ function llenarTecnicos(){
   for (const t of (datos && datos.trabajadores || []).filter(t => t.rol === "trabajador")) sel.append(h("option", {value:t.id}, t.nombre));
   if (previo && [...sel.options].some(o => o.value === previo)) sel.value = previo;
 }
+function textoSemana(v){ return "Viernes " + fechaCorta(v) + " al jueves " + fechaCorta(sumarDias(v, 6)); }
+function llenarSemanas(){
+  const sel = ui.semana, previo = sel.value;
+  sel.replaceChildren();
+  for (const v of semanas(datos && datos.ordenes, hoyIso())) sel.append(h("option", {value:v}, textoSemana(v) + (v === viernesDe(hoyIso()) ? " (en curso)" : "")));
+  if (previo && [...sel.options].some(o => o.value === previo)) sel.value = previo;
+}
+// Semana o todas las semanas: resumen por día y técnico, y un ZIP con carpeta por semana.
+function renderSemanas(){
+  const cuerpo = ui.cuerpo, hoy = hoyIso();
+  const vs = ui.modo.value === "todas" ? semanas(datos.ordenes, hoy) : (ui.semana.value ? [ui.semana.value] : []);
+  const grupos = vs.map(v => ({v, r:bitacorasDe(datos.ordenes || [], diasSemana(v, hoy), ui.crit.value, ui.trab.value)}));
+  const total = grupos.reduce((a, g) => a + g.r.lista.length, 0), sinFila = grupos.reduce((a, g) => a + g.r.sinFila, 0);
+  actual = {semanas:grupos.filter(g => g.r.lista.length)};
+  ui.bajar.disabled = !total;
+  ui.bajar.textContent = total ? "Descargar " + total + (total === 1 ? " bitácora" : " bitácoras") + " (ZIP)" : "Descargar bitácoras";
+  if (!total){ cuerpo.append(h("p", {class:"nota"}, "No hay trabajos realizados en " + (vs.length === 1 ? "esa semana" : "ninguna semana") + (ui.trab.value ? " por ese técnico" : "") + ".")); return; }
+  for (const g of actual.semanas){
+    cuerpo.append(h("h3", null, textoSemana(g.v) + " · " + g.r.lista.length + (g.r.lista.length === 1 ? " bitácora" : " bitácoras")));
+    cuerpo.append(tabla(["Día", "Técnico", "Actividades", "Cant. total"], g.r.lista.map(b => {
+      const ks = Object.keys(b.tecnico.filas), suma = ks.reduce((a, k) => a + b.tecnico.filas[k], 0);
+      return [fechaCorta(b.dia), b.tecnico.nombre, String(ks.length), String(Math.round(suma * 1000) / 1000).replace(".", ",")];
+    })));
+  }
+  if (sinFila)
+    cuerpo.append(h("p", {class:"nota"}, sinFila + (sinFila === 1 ? " trabajo no tiene" : " trabajos no tienen") +
+      " fila en la bitácora (rondas de luminarias, flujómetro u otros códigos) y no se incluyen."));
+}
 function render(){
   const cuerpo = ui.cuerpo; cuerpo.replaceChildren();
   if (!datos){ ui.bajar.disabled = true; cuerpo.append(h("p", {class:"nota"}, "Cargando…")); return; }
+  const modo = ui.modo.value;
+  ui.cajaDia.hidden = modo !== "dia"; ui.cajaSemana.hidden = modo !== "semana";
+  if (modo !== "dia") return renderSemanas();
   const dia = ui.fecha.value;
   if (!dia){ actual = null; ui.bajar.disabled = true; cuerpo.append(h("p", {class:"nota"}, "Elige el día de la bitácora.")); return; }
   const r = actual = agrupar(datos.ordenes || [], dia, ui.crit.value, ui.trab.value);
@@ -217,22 +272,46 @@ function render(){
 async function actualizar(){
   if (cargandoDatos) return;
   cargandoDatos = true; ui.est.textContent = "";
-  try { datos = await traerDatos(); llenarTecnicos(); }
+  try { datos = await traerDatos(); llenarTecnicos(); llenarSemanas(); }
   catch (e){ ui.est.textContent = e.message; }
   cargandoDatos = false;
   render();
 }
+async function traerPlantilla(){
+  let resp;
+  try { resp = await fetch(PLANTILLA, {cache:"no-cache"}); }
+  catch (e){ throw new Error("No hay conexión. Revisa tu internet e intenta otra vez."); }
+  if (!resp.ok) throw new Error("No se encontró " + PLANTILLA + " en el repositorio. Súbelo a la misma carpeta que index.html.");
+  return resp.arrayBuffer();
+}
+async function descargarSemanas(){
+  const r = actual;
+  if (!r || !r.semanas || !r.semanas.length) return;
+  ui.bajar.disabled = true; ui.est.textContent = "Preparando…";
+  try {
+    const JSZip = await cargarJSZip(), plantilla = await traerPlantilla(), z = new JSZip();
+    let n = 0;
+    for (const g of r.semanas){
+      const carpeta = r.semanas.length > 1 || ui.modo.value === "todas" ? z.folder(nombreSemana(g.v)) : z;
+      for (const b of g.r.lista){
+        carpeta.file(nombreArchivo(b.dia, b.tecnico.nombre), await armarBitacora(JSZip, plantilla, b.tecnico, b.dia));
+        n++; ui.est.textContent = "Preparando… " + n;
+      }
+    }
+    const nombre = ui.modo.value === "todas" ? "Bitacoras_todas_las_semanas_" + hoyIso() + ".zip" : "Bitacoras_" + nombreSemana(r.semanas[0].v) + ".zip";
+    bajarBlob(await z.generateAsync({type:"blob", compression:"DEFLATE"}), nombre);
+    ui.est.textContent = "Listo: " + n + (n === 1 ? " bitácora descargada" : " bitácoras descargadas") + " en un ZIP.";
+  } catch (e){ ui.est.textContent = e.message || "No se pudieron armar las bitácoras."; }
+  ui.bajar.disabled = false;
+}
 async function descargar(){
+  if (ui.modo.value !== "dia") return descargarSemanas();
   const r = actual, dia = ui.fecha.value;
-  if (!r || !r.tecnicos.length) return;
+  if (!r || !r.tecnicos || !r.tecnicos.length) return;
   ui.bajar.disabled = true; ui.est.textContent = "Preparando…";
   try {
     const JSZip = await cargarJSZip();
-    let resp;
-    try { resp = await fetch(PLANTILLA, {cache:"no-cache"}); }
-    catch (e){ throw new Error("No hay conexión. Revisa tu internet e intenta otra vez."); }
-    if (!resp.ok) throw new Error("No se encontró " + PLANTILLA + " en el repositorio. Súbelo a la misma carpeta que index.html.");
-    const plantilla = await resp.arrayBuffer(), archivos = [];
+    const plantilla = await traerPlantilla(), archivos = [];
     for (const t of r.tecnicos) archivos.push({nombre:nombreArchivo(dia, t.nombre), datos:await armarBitacora(JSZip, plantilla, t, dia)});
     if (archivos.length === 1) bajarBlob(new Blob([archivos[0].datos], {type:XLSX_TIPO}), archivos[0].nombre);
     else {
@@ -242,7 +321,7 @@ async function descargar(){
     }
     ui.est.textContent = archivos.length === 1 ? "Listo: bitácora descargada." : "Listo: " + archivos.length + " bitácoras descargadas en un ZIP.";
   } catch (e){ ui.est.textContent = e.message || "No se pudo armar la bitácora."; }
-  ui.bajar.disabled = !(actual && actual.tecnicos.length);
+  ui.bajar.disabled = !(actual && actual.tecnicos && actual.tecnicos.length);
 }
 
 function iniciar(){
@@ -251,6 +330,11 @@ function iniciar(){
   if (!nav || !base || !modelo) return;
 
   ui = {
+    modo: h("select", {id:"bit-modo", onchange: render},
+      h("option", {value:"semana"}, "Una semana completa (viernes a jueves)"),
+      h("option", {value:"todas"}, "Todas las semanas (una carpeta por semana)"),
+      h("option", {value:"dia"}, "Un solo día")),
+    semana: h("select", {id:"bit-semana", onchange: render}),
     fecha: h("input", {id:"bit-fecha", type:"date", value:hoyIso(), max:hoyIso(), onchange: render}),
     trab: h("select", {id:"bit-trab", onchange: render}, h("option", {value:""}, "Todos los técnicos")),
     crit: h("select", {id:"bit-crit", onchange: render},
@@ -261,7 +345,9 @@ function iniciar(){
     cuerpo: h("div", {class:"lista"})
   };
   const form = h("div", {class:"lista"},
-    h("label", {for:"bit-fecha"}, "Día de la bitácora", ui.fecha),
+    h("label", {for:"bit-modo"}, "Qué descargar", ui.modo),
+    ui.cajaSemana = h("label", {for:"bit-semana"}, "Semana", ui.semana),
+    ui.cajaDia = h("label", {for:"bit-fecha", hidden:true}, "Día de la bitácora", ui.fecha),
     h("label", {for:"bit-trab"}, "Técnico", ui.trab),
     h("label", {for:"bit-crit"}, "Contar los trabajos según", ui.crit),
     h("div", {class:"acciones"}, ui.bajar,
@@ -274,7 +360,7 @@ function iniciar(){
   const det0 = base.querySelector("details"), sum0 = det0 && det0.querySelector("summary");
   const sec = base.cloneNode(false); sec.id = "bitacoras"; sec.hidden = true;
   const det = det0 ? det0.cloneNode(false) : document.createElement("details"); det.removeAttribute("id"); det.open = true;
-  const sum = sum0 ? sum0.cloneNode(false) : document.createElement("summary"); sum.removeAttribute("id"); sum.textContent = "Bitácoras diarias";
+  const sum = sum0 ? sum0.cloneNode(false) : document.createElement("summary"); sum.removeAttribute("id"); sum.textContent = "Bitácoras";
   det.append(sum, form, ui.cuerpo); sec.append(det);
   base.after(sec);
 
