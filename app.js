@@ -1730,7 +1730,7 @@ $("form-he").addEventListener("submit", async ev => {
   } catch (e){ est.textContent = e.message; }
   $("he-enviar").disabled = false;
 });
-// Excel del período: una hoja de resumen por técnico y otra con el detalle día a día.
+// Excel del período: una hoja de resumen y una hoja por técnico con el detalle de cada día del período.
 $("he-excel").addEventListener("click", () => {
   const est = $("he-estado");
   if (!window.XLSX){ est.textContent = "No se pudo cargar el generador de Excel. Revisa tu conexión y recarga la página."; return; }
@@ -1739,20 +1739,48 @@ $("he-excel").addEventListener("click", () => {
   const serie = iso => Date.UTC(Number(iso.slice(0,4)), Number(iso.slice(5,7)) - 1, Number(iso.slice(8,10))) / 86400000 + 25569;
   const fechaCel = iso => ({t:"n", v:serie(iso), z:"dd-mm-yyyy"});
   const suma = (l, tipo) => l.filter(x => !tipo || x.tipo === tipo).reduce((a, x) => a + Number(x.horas), 0);
-  const nombres = [...new Set(S.horas.map(x => x.trabajador))].sort();
-  const resumen = [["Horas extras · Ruta de la Fruta"], ["Período", {t:"n", v:serie(p.desde), z:"dd-mm-yyyy"}, "al", {t:"n", v:serie(p.hasta), z:"dd-mm-yyyy"}], [],
-    ["Técnico", "Horas de turno", "Otros trabajos", "Total de horas"]]
-    .concat(nombres.map(n => { const m = S.horas.filter(x => x.trabajador === n); return [n, suma(m, "turno"), suma(m, "manual"), suma(m)]; }))
-    .concat([["Total", suma(S.horas, "turno"), suma(S.horas, "manual"), suma(S.horas)]]);
-  const detalle = [["Fecha", "Día", "Técnico", "Tipo", "Horas", "Descripción"]]
-    .concat(S.horas.map(x => [fechaCel(x.fecha), DIAS[new Date(x.fecha + "T12:00:00").getDay()], x.trabajador, x.tipo === "turno" ? "Turno de emergencia" : "Otro trabajo", Number(x.horas), x.descripcion]));
+  const red = n => Math.round(n * 100) / 100;
+  const num = v => ({t:"n", v:red(v)});
+  const formula = (f, v) => ({t:"n", f, v:red(v)});
+  const nombres = [...new Set(S.horas.map(x => x.trabajador))].sort((a, b) => a.localeCompare(b, "es"));
+  const dias = []; for (let d = p.desde; d <= p.hasta; d = sumarIso(d, 1)) dias.push(d);
   const wb = XLSX.utils.book_new();
+
+  // Hoja 1: resumen del período por técnico.
+  const resumen = [["Horas extras · Ruta de la Fruta"], ["Período", fechaCel(p.desde), "al", fechaCel(p.hasta)], [],
+    ["Técnico", "Horas de turno", "Otros trabajos", "Total de horas"]]
+    .concat(nombres.map(n => { const m = S.horas.filter(x => x.trabajador === n); return [n, num(suma(m, "turno")), num(suma(m, "manual")), num(suma(m))]; }));
+  const ult = resumen.length;
+  resumen.push(["Total", formula("SUM(B5:B" + ult + ")", suma(S.horas, "turno")), formula("SUM(C5:C" + ult + ")", suma(S.horas, "manual")), formula("SUM(D5:D" + ult + ")", suma(S.horas))]);
   const h1 = XLSX.utils.aoa_to_sheet(resumen); h1["!cols"] = [{wch:26},{wch:16},{wch:16},{wch:16}];
-  const h2 = XLSX.utils.aoa_to_sheet(detalle); h2["!cols"] = [{wch:12},{wch:11},{wch:22},{wch:20},{wch:8},{wch:70}];
-  h2["!autofilter"] = {ref:"A1:F" + detalle.length};
-  XLSX.utils.book_append_sheet(wb, h1, "Resumen"); XLSX.utils.book_append_sheet(wb, h2, "Detalle");
+  XLSX.utils.book_append_sheet(wb, h1, "Resumen");
+
+  // Una hoja por técnico: todos los días del período, con lo que hizo cada día.
+  const usados = new Set(["Resumen"]);
+  for (const n of nombres){
+    const m = S.horas.filter(x => x.trabajador === n);
+    const filas = [["Horas extras · " + n], ["Período", fechaCel(p.desde), "al", fechaCel(p.hasta)], [],
+      ["Fecha", "Día", "Horas de turno", "Otros trabajos", "Total del día", "Detalle"]];
+    for (const d of dias){
+      const del = m.filter(x => x.fecha === d), r = filas.length + 1;
+      const det = del.map(x => (x.tipo === "turno" ? "Turno de emergencia" : x.descripcion || "Otro trabajo") + " (" + cantTxt(x.horas) + " h)").join(" | ");
+      filas.push([fechaCel(d), DIAS[new Date(d + "T12:00:00").getDay()],
+        del.some(x => x.tipo === "turno") ? num(suma(del, "turno")) : "", del.some(x => x.tipo === "manual") ? num(suma(del, "manual")) : "",
+        del.length ? formula("SUM(C" + r + ":D" + r + ")", suma(del)) : "", det]);
+    }
+    const u = filas.length;
+    filas.push(["Total del período", "", formula("SUM(C5:C" + u + ")", suma(m, "turno")), formula("SUM(D5:D" + u + ")", suma(m, "manual")), formula("SUM(E5:E" + u + ")", suma(m)), ""]);
+    filas.push([], ["Días con horas extras", {t:"n", v:new Set(m.map(x => x.fecha)).size}]);
+    const hoja = XLSX.utils.aoa_to_sheet(filas);
+    hoja["!cols"] = [{wch:12},{wch:11},{wch:15},{wch:15},{wch:13},{wch:80}];
+    hoja["!autofilter"] = {ref:"A4:F" + u};
+    let nom = n.replace(/[\\\/?*\[\]:]/g, " ").slice(0, 31).trim() || "Técnico", k = 2;
+    while (usados.has(nom)) nom = nom.slice(0, 28) + " " + k++;
+    usados.add(nom);
+    XLSX.utils.book_append_sheet(wb, hoja, nom);
+  }
   XLSX.writeFile(wb, "Horas_extras_" + p.desde + "_al_" + p.hasta + ".xlsx");
-  est.textContent = "Excel descargado.";
+  est.textContent = "Excel descargado: resumen y una hoja por técnico.";
 });
 
 /* ---------- menú del administrador ---------- */
