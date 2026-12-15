@@ -1319,13 +1319,16 @@ language sql immutable as $$ select (t at time zone 'America/Santiago')::date $$
 
 -- ¿Las fotos actuales de este trabajo están en algún informe descargado? Usa el mismo criterio del informe:
 -- día programado o de creación, o día en que se realizó (autohallazgos: día en que se informó).
-create or replace function public.ot_fotos_respaldadas(o public.ordenes) returns boolean
+-- Recibe solo los datos que usa, no la fila completa: pasar la fila obliga a leer todas sus fotos y vuelve lenta la consulta.
+drop function if exists public.ot_fotos_respaldadas(public.ordenes);
+create or replace function public.ot_fotos_respaldadas(p_tipo text, p_creada timestamptz, p_enviado timestamptz, p_cerrada timestamptz,
+  p_fotos_cambio timestamptz, p_fecha_limite date) returns boolean
 language sql stable set search_path = public, extensions as $$
   select exists (select 1 from public.informes_descargados r
-    where r.generado >= greatest(o.creada, coalesce(o.enviado, o.creada), coalesce(o.fotos_cambio, o.creada))
-      and case when o.tipo = 'hallazgo' then public.ot_dia(o.creada) between r.desde and r.hasta
-          else coalesce(o.fecha_limite, public.ot_dia(o.creada)) between r.desde and r.hasta
-            or coalesce(public.ot_dia(case when o.tipo = 'incidencia' then o.cerrada else o.enviado end) between r.desde and r.hasta, false) end)
+    where r.generado >= greatest(p_creada, coalesce(p_enviado, p_creada), coalesce(p_fotos_cambio, p_creada))
+      and case when p_tipo = 'hallazgo' then public.ot_dia(p_creada) between r.desde and r.hasta
+          else coalesce(p_fecha_limite, public.ot_dia(p_creada)) between r.desde and r.hasta
+            or coalesce(public.ot_dia(case when p_tipo = 'incidencia' then p_cerrada else p_enviado end) between r.desde and r.hasta, false) end)
 $$;
 
 create or replace function public.ot_limpiar_fotos() returns void
@@ -1336,7 +1339,7 @@ begin
    where o.estado = 'cerrada' and o.fotos_borradas is null
      and (o.foto is not null or o.foto2 is not null or o.foto3 is not null or o.foto4 is not null or o.foto5 is not null)
      and o.cerrada < now() - make_interval(weeks => sem)
-     and public.ot_fotos_respaldadas(o);
+     and public.ot_fotos_respaldadas(o.tipo, o.creada, o.enviado, o.cerrada, o.fotos_cambio, o.fecha_limite);
 end $$;
 
 -- La página avisa que el administrador abrió o descargó un informe con todas sus fotos.
@@ -1367,9 +1370,9 @@ begin
       + (select coalesce(sum(octet_length(c.foto)), 0) from public.cloro_registros c),
     'borradas', count(*) filter (where fotos_borradas is not null),
     'sin_respaldo', count(*) filter (where estado = 'cerrada' and fotos_borradas is null and cerrada < now() - make_interval(weeks => sem)
-        and (foto is not null or foto2 is not null or foto3 is not null or foto4 is not null or foto5 is not null) and not public.ot_fotos_respaldadas(o)),
+        and (foto is not null or foto2 is not null or foto3 is not null or foto4 is not null or foto5 is not null) and not public.ot_fotos_respaldadas(o.tipo, o.creada, o.enviado, o.cerrada, o.fotos_cambio, o.fecha_limite)),
     'sin_respaldo_desde', min(public.ot_dia(cerrada)) filter (where estado = 'cerrada' and fotos_borradas is null and cerrada < now() - make_interval(weeks => sem)
-        and (foto is not null or foto2 is not null or foto3 is not null or foto4 is not null or foto5 is not null) and not public.ot_fotos_respaldadas(o)),
+        and (foto is not null or foto2 is not null or foto3 is not null or foto4 is not null or foto5 is not null) and not public.ot_fotos_respaldadas(o.tipo, o.creada, o.enviado, o.cerrada, o.fotos_cambio, o.fecha_limite)),
     'ultimo_informe', (select max(generado) from public.informes_descargados))
     into r from public.ordenes o;
   return r;
