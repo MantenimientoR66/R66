@@ -828,6 +828,7 @@ async function prepararFoto(file){
   }
   throw new Error("foto");
 }
+window.__otPrepararFoto = prepararFoto;   // la usa también cloro.js
 async function enviarReporte(o){
   const id = o.id, b = S.borradores[id], inc = o.tipo === "incidencia";
   if (!b || S.ocupado[id]) return;

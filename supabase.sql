@@ -1360,8 +1360,11 @@ begin
     'usado', pg_database_size(current_database()),
     'limite', lim::bigint * 1024 * 1024,
     'semanas', sem,
-    'fotos', coalesce(sum((foto is not null)::int + (foto2 is not null)::int + (foto3 is not null)::int + (foto4 is not null)::int + (foto5 is not null)::int), 0),
-    'bytes_fotos', coalesce(sum(coalesce(length(foto),0) + coalesce(length(foto2),0) + coalesce(length(foto3),0) + coalesce(length(foto4),0) + coalesce(length(foto5),0)), 0),
+    'fotos', coalesce(sum((foto is not null)::int + (foto2 is not null)::int + (foto3 is not null)::int + (foto4 is not null)::int + (foto5 is not null)::int), 0)
+      + (select count(c.foto) from public.cloro_registros c),
+    -- octet_length y no length: length abre cada foto para contar sus letras y la consulta superaba los 3 segundos permitidos.
+    'bytes_fotos', coalesce(sum(coalesce(octet_length(foto),0) + coalesce(octet_length(foto2),0) + coalesce(octet_length(foto3),0) + coalesce(octet_length(foto4),0) + coalesce(octet_length(foto5),0)), 0)
+      + (select coalesce(sum(octet_length(c.foto)), 0) from public.cloro_registros c),
     'borradas', count(*) filter (where fotos_borradas is not null),
     'sin_respaldo', count(*) filter (where estado = 'cerrada' and fotos_borradas is null and cerrada < now() - make_interval(weeks => sem)
         and (foto is not null or foto2 is not null or foto3 is not null or foto4 is not null or foto5 is not null) and not public.ot_fotos_respaldadas(o)),
@@ -1483,6 +1486,7 @@ create table if not exists public.cloro_registros (
   actualizado timestamptz
 );
 alter table public.cloro_registros enable row level security;
+alter table public.cloro_registros add column if not exists foto text; -- foto de la medición (opcional, JPG reducido)
 
 create or replace function public.ot_cloro_usuario(p_token text) returns public.usuarios
 language plpgsql security definer set search_path = public, extensions as $$
@@ -1500,13 +1504,23 @@ begin
   u := public.ot_cloro_usuario(p_token);
   select coalesce(jsonb_agg(jsonb_build_object('fecha', c.fecha, 'hora', to_char(c.hora, 'HH24:MI'), 'responsable', c.responsable,
       'cloro', c.cloro, 'apariencia', c.apariencia, 'observaciones', c.observaciones,
-      'cargado', c.cargado, 'actualizado', c.actualizado, 'cargado_por', cu.nombre) order by c.fecha), '[]'::jsonb)
+      'cargado', c.cargado, 'actualizado', c.actualizado, 'cargado_por', cu.nombre, 'tiene_foto', c.foto is not null) order by c.fecha), '[]'::jsonb)
     into r from public.cloro_registros c left join public.usuarios cu on cu.id = c.cargado_por;
   return jsonb_build_object('rol', u.rol, 'nombre', u.nombre, 'hoy', (now() at time zone 'America/Santiago')::date, 'registros', r);
 end $$;
 
+-- La foto se pide aparte, solo cuando alguien la abre.
+create or replace function public.ot_cloro_foto(p_token text, p_fecha date) returns text
+language plpgsql security definer set search_path = public, extensions as $$
+begin
+  perform public.ot_cloro_usuario(p_token);
+  return (select foto from public.cloro_registros where fecha = p_fecha);
+end $$;
+
+-- p_foto: null conserva la foto guardada, '' la quita y "data:image/jpeg;base64,…" la agrega o reemplaza.
+drop function if exists public.ot_cloro_guardar(text, date, text, numeric, text, text, text);
 create or replace function public.ot_cloro_guardar(p_token text, p_fecha date, p_hora text, p_cloro numeric,
-  p_apariencia text, p_observaciones text, p_responsable text default null) returns void
+  p_apariencia text, p_observaciones text, p_responsable text default null, p_foto text default null) returns void
 language plpgsql security definer set search_path = public, extensions as $$
 declare u public.usuarios; hoy date := (now() at time zone 'America/Santiago')::date; hr time; resp text;
 begin
@@ -1521,6 +1535,9 @@ begin
     hr := trim(p_hora)::time;
   end if;
   if p_cloro is not null and (p_cloro < 0 or p_cloro > 10) then raise exception 'El nivel de cloro debe estar entre 0 y 10 ppm.'; end if;
+  if coalesce(p_foto, '') <> '' and (p_foto !~ '^data:image/jpeg;base64,' or length(p_foto) > 700000) then
+    raise exception 'La foto no es válida o es demasiado grande.';
+  end if;
   if u.rol = 'lector' then
     if hr is null then raise exception 'Escribe la hora de la medición.'; end if;
     if p_cloro is null then raise exception 'Escribe el nivel de cloro libre.'; end if;
@@ -1529,11 +1546,12 @@ begin
   else
     resp := coalesce(nullif(trim(coalesce(p_responsable,'')), ''), (select responsable from public.cloro_registros where fecha = p_fecha), u.nombre);
   end if;
-  insert into public.cloro_registros(fecha, hora, responsable, cloro, apariencia, observaciones, cargado_por)
+  insert into public.cloro_registros(fecha, hora, responsable, cloro, apariencia, observaciones, cargado_por, foto)
     values (p_fecha, hr, left(resp, 120), p_cloro, left(nullif(trim(coalesce(p_apariencia,'')), ''), 60),
-            left(nullif(trim(coalesce(p_observaciones,'')), ''), 300), u.id)
+            left(nullif(trim(coalesce(p_observaciones,'')), ''), 300), u.id, nullif(p_foto, ''))
     on conflict (fecha) do update set hora = excluded.hora, responsable = excluded.responsable, cloro = excluded.cloro,
-      apariencia = excluded.apariencia, observaciones = excluded.observaciones, cargado_por = excluded.cargado_por, actualizado = now();
+      apariencia = excluded.apariencia, observaciones = excluded.observaciones, cargado_por = excluded.cargado_por, actualizado = now(),
+      foto = case when p_foto is null then cloro_registros.foto else excluded.foto end;
 end $$;
 
 create or replace function public.ot_cloro_eliminar(p_token text, p_fecha date) returns void
