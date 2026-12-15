@@ -239,6 +239,65 @@ function hoy(){ return datos && datos.hoy ? String(datos.hoy).slice(0,10) : hoyL
 function esAdmin(){ return datos && datos.rol === "admin"; }
 function registroDe(f){ return (datos && datos.registros || []).find(r => String(r.fecha).slice(0,10) === f) || null; }
 
+/* foto de la medición (opcional, una por registro) */
+let fotoNueva = null, fotoVista = null, fotoQuitar = false;
+const fotosVistas = {};          // fotos ya pedidas a la base de datos en esta sesión
+async function traerFoto(x){
+  const f = String(x.fecha).slice(0,10), k = f + "|" + (x.actualizado || x.cargado || "");
+  if (!fotosVistas[k]){
+    const d = await rpc("ot_cloro_foto", {p_fecha:f});
+    if (typeof d !== "string" || !d.startsWith("data:image/")) throw new Error("La foto no se pudo cargar.");
+    fotosVistas[k] = d;
+  }
+  return fotosVistas[k];
+}
+function limpiarFoto(){
+  if (fotoVista) URL.revokeObjectURL(fotoVista);
+  fotoNueva = null; fotoVista = null; fotoQuitar = false; ui.foto.value = "";
+}
+function pintarFoto(){
+  const x = registroDe(ui.fecha.value), guardada = !!(x && x.tiene_foto) && !fotoQuitar;
+  ui.fotoVista.replaceChildren();
+  ui.fotoQuita.hidden = !(fotoNueva || guardada);
+  if (fotoNueva){
+    ui.fotoVista.append(h("img", {class:"foto", alt:"Foto elegida", src:fotoVista}), h("span", {class:"nota"}, "Foto lista. Se guarda junto con el registro. Para cambiarla, elige otra:"));
+  } else if (guardada){
+    const nota = h("span", {class:"nota"}, "Cargando foto…");
+    ui.fotoVista.append(nota);
+    traerFoto(x).then(src => {
+      if (!nota.isConnected) return;
+      nota.before(h("img", {class:"foto", alt:"Foto de la medición", src}));
+      nota.textContent = "Foto guardada. Para cambiarla, elige otra:";
+    }).catch(e => { nota.textContent = e.message; });
+  } else if (fotoQuitar) ui.fotoVista.append(h("span", {class:"nota"}, "La foto se quitará al guardar el registro."));
+}
+function elegirFoto(){
+  const f = ui.foto.files && ui.foto.files[0];
+  if (!f) return;
+  if (fotoVista) URL.revokeObjectURL(fotoVista);
+  fotoNueva = f; fotoVista = URL.createObjectURL(f); fotoQuitar = false;
+  pintarFoto();
+}
+function quitarFoto(){
+  const x = registroDe(ui.fecha.value), habiaNueva = !!fotoNueva;
+  limpiarFoto();
+  fotoQuitar = !habiaNueva && !!(x && x.tiene_foto);      // si solo se descarta la elegida, queda la que ya estaba guardada
+  pintarFoto();
+}
+async function verFoto(x, boton){
+  boton.disabled = true;
+  try {
+    const src = await traerFoto(x);
+    const d = h("dialog", {"aria-label":"Foto de la medición", style:"max-width:min(94vw,900px);border:0;border-radius:6px;padding:14px"},
+      h("p", {style:"margin:0 0 10px;font-weight:600"}, diaTxt(String(x.fecha).slice(0,10)) + (x.cloro != null ? " · " + ppm(x.cloro) + " ppm" : "")),
+      h("img", {class:"foto", alt:"Foto de la medición", src, style:"max-height:70vh"}),
+      h("div", {class:"acciones", style:"margin-top:10px"}, h("button", {class:"btn", type:"button", onclick: () => d.close()}, "Cerrar")));
+    d.addEventListener("close", () => d.remove());
+    document.body.append(d); d.showModal();
+  } catch (e){ ui.estInf.textContent = e.message; }
+  boton.disabled = false;
+}
+
 /* formulario del registro diario */
 function llenarFormulario(f){
   const x = registroDe(f), adm = esAdmin();
@@ -255,6 +314,7 @@ function llenarFormulario(f){
   ui.resp.value = x && x.responsable ? x.responsable : (ult ? ult.responsable : "");
   ui.guardar.textContent = x ? "Actualizar registro" : "Guardar registro";
   ui.borrar.hidden = !(adm && x);
+  limpiarFoto(); pintarFoto();
   ui.estado.textContent = !adm && x ? "Ya registraste la medición de hoy (" + (x.hora || "") + ", " + ppm(x.cloro) + " ppm). Puedes corregirla durante el día." : "";
 }
 async function guardar(ev){
@@ -270,8 +330,13 @@ async function guardar(ev){
   }
   ui.guardar.disabled = true; ui.estado.textContent = "Guardando…";
   try {
-    await rpc("ot_cloro_guardar", {p_fecha:f, p_hora:ui.hora.value || null, p_cloro:c, p_apariencia:ui.apar.value || null,
-      p_observaciones:ui.lugar.value || null, p_responsable: adm ? ui.resp.value : null});
+    const args = {p_fecha:f, p_hora:ui.hora.value || null, p_cloro:c, p_apariencia:ui.apar.value || null,
+      p_observaciones:ui.lugar.value || null, p_responsable: adm ? ui.resp.value : null};
+    if (fotoNueva){
+      try { args.p_foto = await window.__otPrepararFoto(fotoNueva); }
+      catch (e){ throw new Error("No se pudo procesar la foto. Prueba con otra imagen en JPG o PNG."); }
+    } else if (fotoQuitar) args.p_foto = "";
+    await rpc("ot_cloro_guardar", args);
     await actualizar(f);
     ui.estado.textContent = "Registro del " + fechaCorta(f) + " guardado.";
   } catch (e){ ui.estado.textContent = e.message; }
@@ -315,9 +380,10 @@ function render(){
     const cl = x && x.cloro != null ? h("span", {style: enRango(Number(x.cloro)) ? null : "color:var(--alerta);font-weight:700"}, ppm(x.cloro)) : x ? falta.cloneNode(true) : "";
     return [diaTxt(d), x ? (x.hora || falta.cloneNode(true)) : h("span", {class:"nota"}, "Sin registro"), cl, x ? (x.apariencia || "") : "", x ? (x.observaciones || falta.cloneNode(true)) : "",
       x ? (x.responsable || "") : "",
+      x && x.tiene_foto ? h("button", {class:"btn chico", type:"button", onclick: ev => verFoto(x, ev.currentTarget)}, "Ver foto") : "",
       adm ? h("button", {class:"btn chico", type:"button", onclick: () => { llenarFormulario(d); ui.det.open = true; ui.cloro.focus(); }}, x ? "Editar" : "Cargar") : ""];
   });
-  caja.append(tabla(["Día", "Hora", "Cloro (ppm)", "Apariencia", "Lugar", "Responsable", ""], filas, [2]));
+  caja.append(tabla(["Día", "Hora", "Cloro (ppm)", "Apariencia", "Lugar", "Responsable", "Foto", ""], filas, [2]));
 }
 
 async function actualizar(fechaForm){
@@ -377,6 +443,9 @@ function iniciar(){
     apar: h("select", {id:"cl-apar"}),
     lugar: h("select", {id:"cl-lugar"}),
     resp: h("input", {id:"cl-resp", maxlength:"120", autocomplete:"off"}),
+    foto: h("input", {id:"cl-foto", type:"file", accept:"image/*", onchange: elegirFoto}),
+    fotoVista: h("div", {class:"lista"}),
+    fotoQuita: h("button", {class:"btn peligro", type:"button", hidden:true, onclick: quitarFoto}, "Quitar foto"),
     guardar: h("button", {class:"btn principal", type:"submit"}, "Guardar registro"),
     borrar: h("button", {class:"btn peligro", type:"button", hidden:true, onclick: borrar}, "Eliminar registro"),
     estado: h("p", {class:"nota", role:"status"}),
@@ -397,6 +466,7 @@ function iniciar(){
       h("label", {for:"cl-apar"}, "Apariencia del agua", ui.apar)),
     h("label", {for:"cl-lugar"}, "Lugar de medición", ui.lugar),
     ui.respCaja,
+    h("div", {class:"foto-casilla"}, h("label", {for:"cl-foto"}, "Foto de la medición (opcional)"), ui.fotoVista, ui.foto, ui.fotoQuita),
     h("div", {class:"acciones"}, ui.guardar, ui.borrar),
     ui.estado);
 

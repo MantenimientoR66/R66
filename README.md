@@ -102,6 +102,12 @@ Ninguna cuenta trae contraseña. El administrador crea la suya la primera vez qu
 - Cada actividad se convierte sola en una OT para su técnico el día que corresponde, la primera vez que alguien abre la página ese día.
 - `supabase.sql` ya trae cargadas las semanas 47 y 48 (16 al 27 de noviembre de 2026).
 
+## Control de cloro
+
+- En **Equipo > Agregar usuario**, el tipo **Control de cloro y flujómetros** crea un usuario que solo ve esos dos menús: registra la medición de cloro del día y consulta y descarga los informes de flujómetros. No ve OT ni puede editar lecturas.
+- Cada registro diario puede llevar **una foto opcional** de la medición. Se agrega, cambia o quita desde el mismo formulario y se ve con **Ver foto** en la tabla del mes.
+- La foto se reduce antes de guardarse, igual que las de las OT, pero no entra en la limpieza automática.
+
 ## Archivos
 
 - `index.html`, `app.js`, `calendario.js`, `logo.png`: la página.
