@@ -943,6 +943,10 @@ begin
   end if;
   return jsonb_build_object('ordenes', ords, 'trabajadores', trabs, 'plan', plan, 'feriados', fers, 'turnos', turnos,
     'turnos_calendario', cal, 'flujo_manual', fman,
+    -- Usuarios de control de cloro y flujómetros: van aparte de los técnicos porque no reciben OT ni turnos.
+    'lectores', case when u.rol = 'admin' then (select coalesce(jsonb_agg(jsonb_build_object('id', l.id, 'usuario', l.usuario, 'nombre', l.nombre,
+        'activo', l.activo, 'rol', l.rol, 'telefono', l.telefono, 'sin_clave', l.clave is null, 'debe_cambiar', l.debe_cambiar) order by l.nombre), '[]'::jsonb)
+        from public.usuarios l where l.rol = 'lector') else '[]'::jsonb end,
     'fuera_horario', public.ot_fuera_horario() or (u.rol = 'control' and u.sin_horario), 'sin_horario', u.sin_horario);
 end $$;
 

@@ -103,7 +103,7 @@ async function rpc(fn, args){
 
 /* ---------- acceso ---------- */
 function cerrarLocal(msg){
-  guardarToken(null); S.yo = null; S.ordenes = []; S.trabajadores = []; S.plan = []; S.huella = ""; S.huellaEquipo = ""; S.huellaPlan = ""; S.huellaRep = null; S.huellaInc = ""; S.huellaFer = ""; S.importar = null;
+  guardarToken(null); S.yo = null; S.ordenes = []; S.trabajadores = []; S.lectores = []; S.plan = []; S.huella = ""; S.huellaEquipo = ""; S.huellaPlan = ""; S.huellaRep = null; S.huellaInc = ""; S.huellaFer = ""; S.importar = null;
   S.fotos = {}; S.borradores = {}; S.temporal = ""; S.busqueda = ""; S.indiceBusq = {}; $("buscar").value = "";
   $("rol").textContent = "";
   vista("v-login");
@@ -122,7 +122,7 @@ function entrar(sesion){
 }
 function abrirApp(){
   S.admin = S.yo.rol === "admin"; S.control = S.yo.rol === "control"; S.lector = S.yo.rol === "lector"; S.temporal = "";
-  $("rol").textContent = S.yo.nombre + (S.admin ? " · Administrador" : S.control ? " · Centro de control" : S.lector ? " · Consulta de flujómetros" : " · Técnico");
+  $("rol").textContent = S.yo.nombre + (S.admin ? " · Administrador" : S.control ? " · Centro de control" : S.lector ? " · Control de cloro y flujómetros" : " · Técnico");
   $("nueva").hidden = !S.admin; $("equipo").hidden = !S.admin; $("plan").hidden = !S.admin;
   $("incidencia").hidden = !S.control; $("feriados").hidden = !S.admin; $("reportes").hidden = !S.admin;
   $("nav").hidden = !(S.admin || S.lector); $("flujo").hidden = true;
@@ -201,12 +201,12 @@ async function cargar(){
   cargando = true;
   try {
     const d = await rpc("ot_listar", {p_token:S.token});
-    const hu = JSON.stringify(d.ordenes), he = JSON.stringify([d.trabajadores, d.turnos || [], d.turnos_calendario || null]);
+    const hu = JSON.stringify(d.ordenes), he = JSON.stringify([d.trabajadores, d.lectores || [], d.turnos || [], d.turnos_calendario || null]);
     S.turnos = d.turnos || [];
     S.turnosCal = d.turnos_calendario || null;       // null = la base de datos aún no tiene los turnos manuales
     const hp = JSON.stringify(d.plan || []), hm = JSON.stringify(d.flujo_manual || []);
     S.flujoManual = d.flujo_manual || [];
-    S.ordenes = d.ordenes; S.trabajadores = d.trabajadores; S.plan = d.plan || [];
+    S.ordenes = d.ordenes; S.trabajadores = d.trabajadores; S.lectores = d.lectores || []; S.plan = d.plan || [];
     if (he !== S.huellaEquipo){ S.huellaEquipo = he; renderEquipo(); }
     if (hp !== S.huellaPlan){ S.huellaPlan = hp; renderPlan(); }
     const hf = JSON.stringify(d.feriados || []);
@@ -939,7 +939,9 @@ $("form-turno").addEventListener("submit", async ev => {
 function renderEquipo(){
   if (!S.admin) return;
   const activos = S.trabajadores.filter(t => t.activo && t.rol !== "control");
-  $("equipo-titulo").textContent = "Equipo (" + S.trabajadores.length + ")";
+  // Los usuarios de control de cloro y flujómetros (rol lector) vienen aparte: se administran aquí, pero no reciben OT ni turnos.
+  const personas = S.trabajadores.concat(S.lectores || []);
+  $("equipo-titulo").textContent = "Equipo (" + personas.length + ")";
   const sel = $("n-trab"), previo = sel.value;
   sel.replaceChildren(h("option", {value:""}, "Elige un técnico"));
   for (const t of activos) sel.append(h("option", {value:t.id}, t.nombre));
@@ -952,7 +954,7 @@ function renderEquipo(){
   if (prevH) selH.value = prevH;
 
   const lista = $("equipo-lista"); lista.replaceChildren();
-  for (const t of S.trabajadores){
+  for (const t of personas){
     const estado = !t.activo ? "Desactivado" : t.sin_clave ? "Sin contraseña: entrégale una clave temporal"
                  : t.debe_cambiar ? "Tiene clave temporal; falta que cree la suya" : "Activo";
     const inp = h("input", {id:"tc-"+t.id, maxlength:"60", placeholder:"Clave temporal nueva"});
@@ -965,7 +967,7 @@ function renderEquipo(){
       btn.disabled = false;
     };
     lista.append(h("div", {class:"trab"},
-      h("div", {class:"trab-cab"}, h("b", null, t.nombre), h("span", {class:"usr"}, "Usuario: " + t.usuario + (t.rol === "control" ? " · Centro de control" + (t.sin_horario ? " · Sin límite de horario" : "") : t.de_turno ? " · De turno ahora" : t.en_turnos ? " · Hace turnos" : ""))),
+      h("div", {class:"trab-cab"}, h("b", null, t.nombre), h("span", {class:"usr"}, "Usuario: " + t.usuario + (t.rol === "lector" ? " · Control de cloro y flujómetros" : t.rol === "control" ? " · Centro de control" + (t.sin_horario ? " · Sin límite de horario" : "") : t.de_turno ? " · De turno ahora" : t.en_turnos ? " · Hace turnos" : ""))),
       h("span", {class:"nota"}, estado),
       h("label", {for:"tf-"+t.id}, "Teléfono para WhatsApp (con código de país)", tel),
       h("div", {class:"acciones"},
@@ -978,11 +980,11 @@ function renderEquipo(){
           if (c.length < 8){ est.textContent = "La clave temporal debe tener al menos 8 caracteres."; return; }
           hacer(ev.target, "ot_clave_trabajador", {p_clave:c}, "Clave temporal guardada: " + c);
         }}, "Guardar clave temporal"),
-        t.rol === "control" ? h("button", {class:"btn chico", type:"button", id:"th-"+t.id,
+        t.rol === "lector" ? null : t.rol === "control" ? h("button", {class:"btn chico", type:"button", id:"th-"+t.id,
           onclick: ev => hacer(ev.target, "ot_sin_horario", {p_valor:!t.sin_horario}, "")}, t.sin_horario ? "Limitar al horario" : "Permitir a cualquier hora")
         : h("button", {class:"btn chico", type:"button", id:"tt-"+t.id,
           onclick: ev => hacer(ev.target, "ot_turno", {p_turno:!t.en_turnos}, "")}, t.en_turnos ? "Sacar de los turnos" : "Incluir en los turnos"),
-        t.rol !== "control" && t.en_turnos && t.activo && !t.de_turno ? h("button", {class:"btn chico", type:"button", id:"tn-"+t.id,
+        t.rol === "trabajador" && t.en_turnos && t.activo && !t.de_turno ? h("button", {class:"btn chico", type:"button", id:"tn-"+t.id,
           onclick: ev => hacer(ev.target, "ot_turno_fijar", {}, "")}, "Dejar de turno ahora") : null,
         h("button", {class:"btn chico" + (t.activo ? " peligro" : ""), type:"button", id:"ta-"+t.id,
           onclick: ev => hacer(ev.target, "ot_activar_trabajador", {p_activo:!t.activo}, "")}, t.activo ? "Desactivar" : "Activar")),

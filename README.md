@@ -104,6 +104,7 @@ Ninguna cuenta trae contraseña. El administrador crea la suya la primera vez qu
 
 ## Control de cloro
 
+- En **Equipo > Agregar usuario**, el tipo **Control de cloro y flujómetros** crea un usuario que solo ve esos dos menús: registra la medición de cloro del día y consulta y descarga los informes de flujómetros. No ve OT ni puede editar lecturas.
 - Cada registro diario puede llevar **una foto opcional** de la medición. Se agrega, cambia o quita desde el mismo formulario y se ve con **Ver foto** en la tabla del mes.
 - La foto se reduce antes de guardarse, igual que las de las OT, pero no entra en la limpieza automática.
 
